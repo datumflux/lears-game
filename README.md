@@ -85,114 +85,6 @@ LEARS 아키텍처로 구현된 기본 게임 서버에 **AFLL 기법을 적용�
 
 ---
 
-## 실험 방법 (Performance Comparison)
-
-### 실험 환경 설정
-
-#### Step 1: 베이스라인 측정 (LEARS Only - 대조군)
-**목적**: AFLL 미적용 시 기본 성능 측정
-
-```bash
-# AFLL 학습 비활성화 (LEARS만 사용)
-run-server.bat 48 8080 false
-
-# 부하 테스트 수행 (100, 200, 500 클라이언트)
-run-loadtest.bat 100 localhost 8080 ./logs/baseline_100.csv 120
-run-loadtest.bat 200 localhost 8080 ./logs/baseline_200.csv 120
-run-loadtest.bat 500 localhost 8080 ./logs/baseline_500.csv 120
-```
-
-**측정 항목**:
-- TPS (Transactions Per Second)
-- 평균/최소/최대 응답 지연
-- CPU/메모리 사용률 및 표준편차
-- 패킷 드롭률
-
-#### Step 2: AFLL 적용 측정 (LEARS + AFLL - 실험군)
-**목적**: AFLL 적용 시 성능 개선 검증
-
-```bash
-# AFLL 학습 활성화
-run-server.bat 48 8080 true
-
-# 동일한 부하 조건으로 테스트
-run-loadtest.bat 100 localhost 8080 ./logs/afll_100.csv 120
-run-loadtest.bat 200 localhost 8080 ./logs/afll_200.csv 120
-run-loadtest.bat 500 localhost 8080 ./logs/afll_500.csv 120
-```
-
-**측정 항목**: (베이스라인과 동일)
-
-#### Step 3: 확장성 테스트 (대규모 동시 접속)
-**목적**: 고부하 상황에서 AFLL의 효과 검증
-
-```bash
-# 베이스라인 (AFLL OFF)
-run-server.bat 128 8080 false
-run-loadtest.bat 1000 localhost 8080 ./logs/baseline_1000.csv 300
-
-# AFLL 적용 (AFLL ON)
-run-server.bat 128 8080 true
-run-loadtest.bat 1000 localhost 8080 ./logs/afll_1000.csv 300
-```
-
-### 성능 비교 분석
-
-#### 예상 결과 (가설 검증)
-
-| 메트릭 | 베이스라인 (LEARS Only) | AFLL 적용 (LEARS + AFLL) | 개선율 |
-|--------|------------------------|--------------------------|--------|
-| **TPS** | 기준값 | **+15~30% ↑** | 학습 기반 최적화 |
-| **평균 지연** | 기준값 | **-20~40% ↓** | 스로틀링 효과 |
-| **CPU 표준편차** | 높음 | **-30~50% ↓** | 부하 안정화 |
-| **메모리 표준편차** | 높음 | **-25~45% ↓** | 부하 안정화 |
-| **패킷 드롭** | 높음 | **-40~60% ↓** | 우선순위 제어 |
-| **학습 오버헤드** | 0% | **+5~10% CPU** | 학습 비용 |
-
-**ROI (Return on Investment)**:
-- 학습 오버헤드 5-10% 투자로 전체 처리량 15-30% 향상
-- 응답 지연 20-40% 감소로 사용자 경험 개선
-- 부하 안정성 향상으로 서버 안정성 증대
-
-### 데이터 수집 및 분석
-
-```bash
-# 실험 데이터 확인
-dir logs\*.csv
-
-# 주요 확인 항목:
-# 1. logs/metrics_learning_OFF_*.csv - 베이스라인 시계열 데이터
-# 2. logs/metrics_learning_ON_*.csv - AFLL 적용 시계열 데이터
-#    (CSV 파일에 CPU, 메모리, 메시지 통계, 학습 가중치 등 모든 메트릭 포함)
-```
-
-### 그래프 생성 (논문용 시각화)
-
-실험 완료 후 `generate_paper_graphs.py`를 실행하여 논문용 고품질 그래프를 자동 생성합니다.
-
-```bash
-# Python 3.x 필요 (matplotlib, numpy, scipy 설치)
-python generate_paper_graphs.py
-```
-
-**생성되는 그래프** (자동으로 `paper_graphs/` 폴더에 저장):
-- `fig1_cpu_time_series_comparison.png` - CPU 사용률 시계열 비교
-- `fig2_cpu_distribution_analysis.png` - CPU 분포 및 안정성 분석
-- `fig3_thread_contention_analysis.png` - 스레드 경합 분석
-- `fig4_server_load_and_queue.png` - 서버 부하 및 큐 상태
-- `fig5_weight_convergence.png` - 학습 가중치 수렴 곡선
-- `fig6_performance_summary.png` - 성능 요약 비교
-- `fig7_mechanism_comparison.png` - LEARS vs AFLL 메커니즘 비교
-
-**필수 조건**:
-- `logs/metrics_learning_OFF_*.csv` 파일 존재 (베이스라인 데이터)
-- `logs/metrics_learning_ON_*.csv` 파일 존재 (AFLL 데이터)
-- Python 패키지: `pip install matplotlib numpy scipy`
-
----
-
-## 실행 방법 상세
-
 ## 실행 방법 상세
 
 ### 0. 빌드
@@ -216,9 +108,9 @@ run-server.bat [THREADS] [PORT] [LEARNING_MODE]
 **매개변수:**
 - `THREADS`: 스레드 풀 크기 (기본값: 48)
   - 권장값: CPU 코어 수 × 2 ~ 4
-  
+
 - `PORT`: 서버 포트 (기본값: 8080)
-  
+
 - `LEARNING_MODE`: **AFLL 활성화 여부** (기본값: false)
   - `false`: **베이스라인 (LEARS만 사용)** - 대조군
   - `true`: **AFLL 적용 (LEARS + AFLL)** - 실험군
@@ -236,6 +128,15 @@ run-server.bat 48 8080 true
 - 베이스라인과 AFLL 테스트는 **동일한 하드웨어**에서 수행
 - 각 테스트 간 서버 **재시작** 필수
 - **다른 프로세스 종료**로 환경 통제
+
+**서버 메트릭 자동 수집** (1초마다):
+서버는 실행 중 자동으로 `logs/metrics_*.csv` 파일에 다음 메트릭을 기록합니다:
+- **시스템 리소스**: CPU 시간, 메모리 사용률, GC 통계
+- **스레드 풀**: 큐 크기, 활성 스레드 수, 스레드 활용률
+- **게임 상태**: 활성 플레이어 수, 게임 오브젝트 수
+- **메시지 통계**: 전송/차단 메시지 수, 차단율, 평균 전송 간격
+- **학습 데이터** (AFLL ON 시): 메시지 타입별 가중치, 전송 간격, 차단/전송 횟수
+- **게임 활동**: 클라이언트 입력, 공격 이벤트, 데미지/사망 이벤트
 
 ---
 
@@ -300,12 +201,117 @@ run-loadtest.bat 200 localhost 8080 ./logs/afll_200.csv 120
 run-loadtest.bat 500 localhost 8080 ./logs/afll_500.csv 120
 ```
 
-**수집되는 메트릭** (CSV 형식):
-- **TPS**: 초당 트랜잭션 수
-- **Latency**: 평균/최소/최대/p95/p99 응답 시간
-- **Success Rate**: 연결 성공률
-- **CPU/Memory**: 시스템 리소스 사용률
-- **Message Stats**: 메시지 타입별 전송/차단 횟수 (AFLL ON 시)
+**클라이언트 부하 테스트 메트릭** (1초마다 CSV에 기록):
+- **클라이언트 상태**: 활성 클라이언트 수
+- **입력 통계**: 총 입력 수, 이동/발사/광역공격 입력 수
+- **메시지 수신**: 총 메시지 수, 자신의 상태 메시지, 주변 플레이어 메시지
+- **네트워크**: 평균 시야 범위 내 플레이어 수, 메시지 수신율(%), 평균 지연 시간(ms)
+
+---
+
+## 실험 방법 (Performance Comparison)
+
+### 실험 환경 설정
+
+#### Step 1: 베이스라인 측정 (LEARS Only - 대조군)
+**목적**: AFLL 미적용 시 기본 성능 측정
+
+```bash
+# AFLL 학습 비활성화 (LEARS만 사용)
+run-server.bat 48 8080 false
+
+# 부하 테스트 수행 (100, 200, 500 클라이언트)
+run-loadtest.bat 100 localhost 8080 ./logs/baseline_100.csv 120
+run-loadtest.bat 200 localhost 8080 ./logs/baseline_200.csv 120
+run-loadtest.bat 500 localhost 8080 ./logs/baseline_500.csv 120
+```
+
+**측정 항목**:
+- TPS (Transactions Per Second)
+- 평균/최소/최대 응답 지연
+- CPU/메모리 사용률 및 표준편차
+- 패킷 드롭률
+
+#### Step 2: AFLL 적용 측정 (LEARS + AFLL - 실험군)
+**목적**: AFLL 적용 시 성능 개선 검증
+
+```bash
+# AFLL 학습 활성화
+run-server.bat 48 8080 true
+
+# 동일한 부하 조건으로 테스트
+run-loadtest.bat 100 localhost 8080 ./logs/afll_100.csv 120
+run-loadtest.bat 200 localhost 8080 ./logs/afll_200.csv 120
+run-loadtest.bat 500 localhost 8080 ./logs/afll_500.csv 120
+```
+
+**측정 항목**: (베이스라인과 동일)
+
+#### Step 3: 확장성 테스트 (대규모 동시 접속)
+**목적**: 고부하 상황에서 AFLL의 효과 검증
+
+```bash
+# 베이스라인 (AFLL OFF)
+run-server.bat 128 8080 false
+run-loadtest.bat 1000 localhost 8080 ./logs/baseline_1000.csv 300
+
+# AFLL 적용 (AFLL ON)
+run-server.bat 128 8080 true
+run-loadtest.bat 1000 localhost 8080 ./logs/afll_1000.csv 300
+```
+
+### 성능 비교 분석
+
+#### 예상 결과 (가설 검증)
+
+| 메트릭 | 베이스라인 (LEARS Only) | AFLL 적용 (LEARS + AFLL) | 개선 목표 |
+|--------|------------------------|--------------------------|-----------|
+| **TPS** | 기준값 | 기준값 + 15~30% | 학습 기반 최적화 |
+| **평균 지연** | 기준값 | 기준값 - 20~40% | 스로틀링 효과 |
+| **CPU 표준편차** | 높음 | -30~50% 감소 | 부하 안정화 |
+| **메모리 표준편차** | 높음 | -25~45% 감소 | 부하 안정화 |
+| **패킷 드롭** | 높음 | -40~60% 감소 | 우선순위 제어 |
+| **학습 오버헤드** | 0% | +5~10% CPU | 학습 비용 |
+
+**ROI (Return on Investment)**:
+- 학습 오버헤드 5-10% 투자로 전체 처리량 15-30% 향상
+- 응답 지연 20-40% 감소로 사용자 경험 개선
+- 부하 안정성 향상으로 서버 안정성 증대
+
+### 데이터 수집 및 분석
+
+```bash
+# 실험 데이터 확인
+dir logs\*.csv
+
+# 주요 확인 항목:
+# 1. logs/metrics_learning_OFF_*.csv - 베이스라인 시계열 데이터
+# 2. logs/metrics_learning_ON_*.csv - AFLL 적용 시계열 데이터
+#    (CSV 파일에 CPU, 메모리, 메시지 통계, 학습 가중치 등 모든 메트릭 포함)
+```
+
+### 그래프 생성 (논문용 시각화)
+
+실험 완료 후 `generate_paper_graphs.py`를 실행하여 논문용 고품질 그래프를 자동 생성합니다.
+
+```bash
+# Python 3.x 필요 (matplotlib, numpy, scipy 설치)
+python generate_paper_graphs.py
+```
+
+**생성되는 그래프** (자동으로 `paper_graphs/` 폴더에 저장):
+- `fig1_cpu_time_series_comparison.png` - CPU 사용률 시계열 비교
+- `fig2_cpu_distribution_analysis.png` - CPU 분포 및 안정성 분석
+- `fig3_thread_contention_analysis.png` - 스레드 경합 분석
+- `fig4_server_load_and_queue.png` - 서버 부하 및 큐 상태
+- `fig5_weight_convergence.png` - 학습 가중치 수렴 곡선
+- `fig6_performance_summary.png` - 성능 요약 비교
+- `fig7_mechanism_comparison.png` - LEARS vs AFLL 메커니즘 비교
+
+**필수 조건**:
+- `logs/metrics_learning_OFF_*.csv` 파일 존재 (베이스라인 데이터)
+- `logs/metrics_learning_ON_*.csv` 파일 존재 (AFLL 데이터)
+- Python 패키지: `pip install matplotlib numpy scipy`
 
 ---
 
@@ -567,38 +573,15 @@ set MEMORY=8G
 
 ## 라이선스 및 인용
 
-### 연구 논문
+본 프로젝트는 [MIT 라이선스](LICENSE) 하에 배포됩니다.
 
-본 프로젝트는 다음 논문의 성능 검증을 위한 구현체입니다:
+### 기반 연구
 
-**[발표 예정 논문]**
-```
-강신석 (KANG SHIN SUK)
-"AFLL: MMO 게임 서버의 순환 인과관계 학습 기반 실시간 부하 안정화"
-한국정보과학회 (Korean Institute of Information Scientists and Engineers)
-2025년
-```
+본 구현은 LEARS 아키텍처를 베이스라인으로 사용합니다:
 
-**[기반 논문]**
-```
-"LEARS: A Lockless, Relaxed-Atomicity State Model for Parallel Execution of a Game Server Partition"
-(Lock-free 병렬 게임 서버 아키텍처)
-```
-
-### 인용 (Citation)
-
-본 프로젝트를 연구에 활용하실 경우:
-
-```bibtex
-@article{kang2025afll,
-  author = {Kang, Shin Suk},
-  title = {AFLL: Real-time Load Stabilization for MMO Game Servers Based on Circular Causality Learning},
-  journal = {Korean Institute of Information Scientists and Engineers},
-  year = {2025},
-  note = {Implementation based on LEARS architecture},
-  url = {https://github.com/datumflux/lears-game}
-}
-```
+> Raaen, K., Espeland, H., Stensland, H. K., Petlund, A., Halvorsen, P., and Griwodz, C.
+> "LEARS: A Lockless, Relaxed-Atomicity State Model for Parallel Execution of a Game Server Partition"
+> *Proc. IEEE Int'l Conf. Parallel Processing Workshops (ICPPW)*, pp. 84-93, 2012.
 
 ### 실험 재현성 (Reproducibility)
 
