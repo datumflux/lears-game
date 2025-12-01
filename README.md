@@ -54,21 +54,25 @@ LEARS 아키텍처로 구현된 기본 게임 서버에 **AFLL 기법을 적용�
 ### 2. AFLL 시스템 (제안 기법) - 실험군
 **목적**: 메시지 전송 패턴 학습을 통한 부하 안정화
 
-**Phase 1 - 데이터 수집 (MessageImpactTracker)**:
-- 메시지 전송 시점과 시스템 부하(CPU, 메모리, 큐 크기) 동시 기록
-- 시계열 데이터로 메시지-부하 인과관계 추적
-- 순환 버퍼로 최근 N개 샘플 유지
+AFLL은 **AdaptiveMessageThrottler** 클래스에 통합 구현되어 있으며, 다음 3단계 최적화 기법을 적용합니다:
 
-**Phase 2 - 역전파 학습 (BackpropagationEngine)**:
-- 메시지 타입별 부하 기여도를 가중치(weight)로 학습
-- 역전파 알고리즘으로 손실 함수 최소화
-- 학습률 동적 조정 및 수렴성 모니터링
+**Phase 1 - 예측 캐싱 (Predictive Caching)**:
+- 학습된 가중치를 기반으로 메시지 전송 여부를 **사전 예측**
+- 현재 부하 상태와 메시지 타입별 가중치로 전송 가능 여부 판단
+- 불필요한 메시지 생성 및 직렬화 작업을 **사전 차단**하여 CPU 절감
+- 실시간 의사결정으로 즉각적인 부하 대응
 
-**Phase 3 - 적응형 제어 (AdaptiveMessageThrottler)**:
-- 학습된 가중치 기반 메시지 전송 간격 조정
-- 부하 높은 메시지 타입 → 스로틀링 강화
-- 부하 낮은 메시지 타입 → 우선 전송
-- 실시간 피드백으로 Phase 1로 순환
+**Phase 2 - 증분 통계 캐시 (Incremental Statistics Cache)**:
+- 메시지 전송/차단 시점마다 시스템 부하를 **증분적으로** 수집
+- MessageImpactTracker가 순환 버퍼에 시계열 데이터 저장
+- 메시지 타입과 부하의 순환 인과관계 추적
+- 백그라운드 학습을 위한 통계 데이터 제공
+
+**Phase 3 - 역전파 학습 (Backpropagation Learning)**:
+- BackpropagationEngine이 주기적으로(1초마다) 백그라운드에서 학습 실행
+- Phase 2에서 수집한 증분 통계로 메시지 타입별 부하 기여도 학습
+- 역전파 알고리즘으로 가중치 업데이트 (Gradient Descent)
+- 학습된 가중치를 Phase 1의 예측 캐싱에 반영하여 순환
 
 ### 3. 성능 측정 시스템
 **목적**: 객관적 성능 비교 데이터 수집
@@ -354,24 +358,28 @@ python generate_paper_graphs.py
   - 메시지 인코딩/디코딩 유틸리티
 
 ### 📁 `src/feedback/`
-적응형 학습 시스템 (핵심 혁신)
+적응형 학습 시스템 (AFLL 핵심 구현)
+
+- **AdaptiveMessageThrottler.java** (AFLL 통합 구현체)
+  - Phase 1-3 전체를 통합 관리하는 핵심 클래스
+  - **Phase 1 구현**: 예측 캐싱 - 학습된 가중치로 메시지 전송 여부 사전 예측
+  - **Phase 2 구현**: 증분 통계 캐시 - MessageImpactTracker로 메시지-부하 인과관계 수집
+  - **Phase 3 구현**: 역전파 학습 - BackpropagationEngine으로 가중치 학습
+  - 백그라운드 학습 스레드 관리 (1초마다 자동 학습)
+  - 전송/차단 통계 수집 및 순환 피드백
 
 - **BackpropagationEngine.java**
-  - 역전파 알고리즘 구현
+  - Phase 3: 역전파 학습 알고리즘 구현
   - 메시지 타입별 가중치(weight) 학습
   - 학습률(learning rate) 동적 조정
   - 기울기 소실 방지 메커니즘
+  - AdaptiveMessageThrottler에 의해 주기적으로 호출됨
 
 - **MessageImpactTracker.java**
-  - 메시지 전송 시점과 시스템 부하 상관관계 추적
-  - 시계열 데이터 수집 및 샘플링
-  - 메시지-부하 인과관계 분석
-
-- **AdaptiveMessageThrottler.java**
-  - 학습된 정책 기반 메시지 전송 제어
-  - 메시지 타입별 전송 간격 동적 조정
-  - 백그라운드 학습 스레드 관리
-  - 전송/차단 통계 수집
+  - Phase 2: 증분 통계 캐시 구현
+  - 메시지 전송/차단 시점과 시스템 부하 상관관계 추적
+  - 시계열 데이터 증분 수집 및 샘플링 (순환 버퍼)
+  - BackpropagationEngine에 학습 데이터 제공
 
 ### 📁 `src/gameobject/`
 게임 엔티티 및 로직
@@ -456,52 +464,63 @@ python generate_paper_graphs.py
 
 ## AFLL 핵심 알고리즘 설명
 
-### 순환 인과관계 학습 프로세스
+### 3단계 최적화 프로세스
+
+AFLL은 **AdaptiveMessageThrottler** 클래스에 통합 구현되어 있으며, 3개의 Phase가 순환적으로 동작합니다.
 
 ```
-┌─────────────────────────────────────────────────────┐
-│         AFLL (Adaptive Feedback Loop Learning)      │
-└─────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────┐
+│    AFLL (Adaptive Feedback Loop Learning)                   │
+│    구현 클래스: AdaptiveMessageThrottler.java               │
+└─────────────────────────────────────────────────────────────┘
 
-Phase 1: 데이터 수집 (MessageImpactTracker)
+Phase 1: 예측 캐싱 (Predictive Caching)
 ┌──────────────────────────────────────────────┐
-│ 메시지 전송 시점마다:                        │
-│ 1. 메시지 타입 기록 (STATE_UPDATE, INPUT 등) │
+│ 메시지 전송 시도 시마다 (실시간):            │
+│ 1. Phase 3에서 학습한 가중치 조회            │
+│    W = {w_STATE, w_INPUT, w_DAMAGE, ...}     │
+│ 2. 현재 부하 상태 확인                       │
+│    CurrentLoad = CPU + Memory + QueueSize    │
+│ 3. 전송 가능 여부 예측                       │
+│    if (W × CurrentLoad > Threshold)          │
+│      → 차단 (메시지 생성 안 함)              │
+│    else                                      │
+│      → 전송 허용                             │
+│ 4. 불필요한 직렬화 작업 사전 차단            │
+└──────────────────────────────────────────────┘
+                    ↓ (전송/차단 결정 시)
+Phase 2: 증분 통계 캐시 (Incremental Statistics Cache)
+┌──────────────────────────────────────────────┐
+│ 메시지 전송/차단 발생 시마다:                │
+│ 1. 메시지 타입 기록 (STATE, INPUT, DAMAGE)   │
 │ 2. 현재 시스템 부하 측정                     │
-│    - CPU 사용률                              │
+│    - CPU 사용률 (JMX)                        │
 │    - 메모리 사용률                           │
 │    - 스레드 풀 큐 크기                       │
-│ 3. 시계열 데이터로 저장 (순환 버퍼)          │
+│ 3. 순환 버퍼에 증분 통계 저장                │
+│    (MessageImpactTracker)                    │
+│ 4. 메시지-부하 인과관계 추적                 │
 └──────────────────────────────────────────────┘
-                    ↓
-Phase 2: 역전파 학습 (BackpropagationEngine)
+                    ↓ (1초마다)
+Phase 3: 역전파 학습 (Backpropagation Learning)
 ┌──────────────────────────────────────────────┐
-│ 주기적으로 (1초마다):                        │
-│ 1. 메시지-부하 상관관계 분석                 │
-│    Correlation(MSG_i, Load) 계산             │
+│ 백그라운드 스레드 (1초마다 자동 실행):       │
+│ 1. Phase 2의 증분 통계 데이터 분석           │
+│    Correlation(MSG_type, Load) 계산          │
 │ 2. 역전파 알고리즘 적용                      │
-│    ∂Loss/∂Weight 계산                        │
+│    (BackpropagationEngine)                   │
+│    ∂Loss/∂Weight 계산 (Gradient)             │
 │ 3. 가중치 업데이트                           │
 │    W_new = W_old - α × ∇Loss                 │
-│ 4. 수렴 여부 확인 (기울기 < threshold)       │
+│ 4. 수렴 여부 확인                            │
+│    |∇Loss| < threshold                       │
+│ 5. 학습된 가중치를 Phase 1로 전달            │
 └──────────────────────────────────────────────┘
                     ↓
-Phase 3: 적응형 제어 (AdaptiveMessageThrottler)
-┌──────────────────────────────────────────────┐
-│ 실시간 메시지 전송 결정:                     │
-│ 1. 학습된 가중치 조회                        │
-│    W = {w_STATE, w_INPUT, w_DAMAGE, ...}     │
-│ 2. 전송 간격 동적 조정                       │
-│    Interval = BASE × (1 + w × LoadFactor)    │
-│ 3. 우선순위 기반 전송                        │
-│    - 낮은 가중치(부하↓) → 즉시 전송          │
-│    - 높은 가중치(부하↑) → 스로틀링           │
-│ 4. 전송/차단 통계 피드백                     │
-└──────────────────────────────────────────────┘
-                    ↓
-                ┌───────┐
-                │ 순환  │ ← Phase 1로 복귀
-                └───────┘
+            ┌──────────────┐
+            │ 순환 피드백  │ ← Phase 1로 복귀
+            │ (Feedback)   │    (예측 캐싱 갱신)
+            └──────────────┘
 ```
 
 ### 수학적 모델
@@ -528,9 +547,10 @@ Interval_i = BASE_INTERVAL × (1 + W_i × CurrentLoad / TargetLoad)
 ### 검증 메트릭
 
 1. **학습 수렴성**: 가중치 변화율이 임계값 이하로 수렴
-2. **부하 안정성**: 표준편차 감소 (Learning ON vs OFF)
+2. **부하 안정성**: CPU/메모리 사용률 표준편차 감소 (Learning ON vs OFF)
 3. **처리량 향상**: TPS(Transactions Per Second) 증가
 4. **응답 지연**: 평균/최대 지연 시간 감소
+5. **예측 효율성**: Phase 1의 예측 정확도 (불필요한 메시지 차단율)
 
 ---
 
