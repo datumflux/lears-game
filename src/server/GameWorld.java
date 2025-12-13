@@ -5,6 +5,7 @@ import gameobject.*;
 import util.Vector2D;
 import util.LogConfig;
 import feedback.AdaptiveMessageThrottler;
+import feedback.LearningMode;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -25,24 +26,24 @@ public class GameWorld {
     private ScheduledFuture<?> cleanupTask;
     private static final long CLEANUP_INTERVAL_MS = 10000;
     
-    private GameWorld(int threadCount, boolean learningEnabled) {
+    private GameWorld(int threadCount, LearningMode learningMode) {
         this.allObjects = new ConcurrentHashMap<>();
         this.spatialGrid = new ConcurrentHashMap<>();
         this.totalObjectsCreated = new AtomicInteger(0);
         this.totalObjectsDestroyed = new AtomicInteger(0);
 
         this.threadPoolManager = new ThreadPoolManager(threadCount);
-        this.messageThrottler = new AdaptiveMessageThrottler(learningEnabled);
+        this.messageThrottler = new AdaptiveMessageThrottler(learningMode);
 
         startPeriodicCleanup();
     }
 
     public static void initialize(int threadCount) {
-        initialize(threadCount, true); // 기본값: 학습 활성화
+        initialize(threadCount, LearningMode.ON); // 기본값: 학습 활성화
     }
 
-    public static void initialize(int threadCount, boolean learningEnabled) {
-        instance = new GameWorld(threadCount, learningEnabled);
+    public static void initialize(int threadCount, LearningMode learningMode) {
+        instance = new GameWorld(threadCount, learningMode);
     }
     
     public static GameWorld getInstance() {

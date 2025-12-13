@@ -8,6 +8,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import feedback.MessageImpactTracker.MessageType;
+import feedback.LearningMode;
 import util.LogConfig;
 
 /**
@@ -25,8 +26,8 @@ public class AdaptiveMessageThrottler {
     private final MessageImpactTracker impactTracker;
     private final BackpropagationEngine backpropEngine;
 
-    // 학습 활성화 플래그
-    private final boolean learningEnabled;
+    // 학습 모드
+    private final LearningMode learningMode;
 
     // Phase 3: 백그라운드 학습 스레드
     private final ScheduledExecutorService learningExecutor;
@@ -48,11 +49,11 @@ public class AdaptiveMessageThrottler {
     private static final long ANALYSIS_INTERVAL_MS = 5000; // 5초마다 분석
 
     public AdaptiveMessageThrottler() {
-        this(true); // 기본값: 학습 활성화
+        this(LearningMode.ON); // 기본값: 학습 활성화
     }
 
-    public AdaptiveMessageThrottler(boolean learningEnabled) {
-        this.learningEnabled = learningEnabled;
+    public AdaptiveMessageThrottler(LearningMode learningMode) {
+        this.learningMode = learningMode;
         this.impactTracker = new MessageImpactTracker();
         this.backpropEngine = new BackpropagationEngine();
         this.transmitCounters = new ConcurrentHashMap<>();
@@ -62,8 +63,8 @@ public class AdaptiveMessageThrottler {
         // BackpropagationEngine에 impactTracker 연결 (예측 기능 활성화)
         this.backpropEngine.setImpactTracker(this.impactTracker);
 
-        // Phase 3: 백그라운드 학습 스레드 시작
-        if (learningEnabled) {
+        // Phase 3: 백그라운드 학습 스레드 시작 (ON 모드만)
+        if (learningMode == LearningMode.ON) {
             this.learningExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "Learning-Thread");
                 t.setDaemon(true);
@@ -89,12 +90,21 @@ public class AdaptiveMessageThrottler {
         }
 
         if (LogConfig.LOG_SERVER_START) {
-            System.out.println("AdaptiveMessageThrottler initialized - Learning: " +
-                (learningEnabled ? "ENABLED" : "DISABLED"));
-            System.out.println("  - Predictive throttling: ENABLED");
-            System.out.println("  - Maximum interval guarantee: ENABLED");
-            if (learningEnabled) {
-                System.out.println("  - Background learning thread: ENABLED (Phase 3 optimization)");
+            System.out.println("AdaptiveMessageThrottler initialized - Mode: " + learningMode);
+            switch (learningMode) {
+                case OFF:
+                    System.out.println("  - No throttling (100% transmission)");
+                    break;
+                case REGRESSION:
+                    System.out.println("  - Linear regression-based throttling");
+                    System.out.println("  - Deterministic blocking (no randomness)");
+                    System.out.println("  - No background learning");
+                    break;
+                case ON:
+                    System.out.println("  - Backpropagation-based adaptive learning");
+                    System.out.println("  - Predictive throttling with load prediction");
+                    System.out.println("  - Background learning thread: ENABLED");
+                    break;
             }
         }
     }
@@ -138,8 +148,8 @@ public class AdaptiveMessageThrottler {
         impactTracker.recordLoad(currentLoad);
 
         // Phase 3: 학습은 백그라운드 스레드에서 수행되므로 여기서는 제거
-        // 학습이 활성화된 경우에만 분석 및 정리 수행
-        if (learningEnabled) {
+        // ON 또는 REGRESSION 모드에서 분석 및 정리 수행
+        if (learningMode == LearningMode.ON || learningMode == LearningMode.REGRESSION) {
             // 주기적 분석
             periodicAnalysis();
 
@@ -149,20 +159,36 @@ public class AdaptiveMessageThrottler {
 
         // 전송 허용 여부 결정
         boolean shouldTransmit;
-        if (learningEnabled) {
-            // 학습 활성화: 예측 기반 학습 정책 사용 (큐 크기 포함)
-            shouldTransmit = backpropEngine.shouldTransmitPredictiveWithQueue(
-                type, currentLoad, messageCount, queueSize
-            );
-        } else {
-            // 학습 비활성화: 모든 메시지 전송 허용
-            shouldTransmit = true;
+        switch (learningMode) {
+            case OFF:
+                // 학습 비활성화: 모든 메시지 전송 허용
+                shouldTransmit = true;
+                break;
+
+            case REGRESSION:
+                // 회귀 기반: 단순 선형 회귀로 제어
+                shouldTransmit = backpropEngine.shouldTransmitRegression(
+                    type, currentLoad, messageCount, queueSize
+                );
+                break;
+
+            case ON:
+                // 학습 활성화: 예측 기반 학습 정책 사용 (큐 크기 포함)
+                shouldTransmit = backpropEngine.shouldTransmitPredictiveWithQueue(
+                    type, currentLoad, messageCount, queueSize
+                );
+                break;
+
+            default:
+                shouldTransmit = true;
+                break;
         }
 
         if (shouldTransmit) {
             transmitCounters.get(type).incrementAndGet();
             // 메시지 전송 기록 (예측 모델 학습용으로 부하 변화도 기록)
-            if (learningEnabled) {
+            // REGRESSION 모드에서도 회귀 계수 학습을 위해 데이터 수집 필요
+            if (learningMode == LearningMode.ON || learningMode == LearningMode.REGRESSION) {
                 impactTracker.recordMessageWithLoadChange(
                     type, messageCount, loadBefore, currentLoad
                 );
@@ -186,8 +212,11 @@ public class AdaptiveMessageThrottler {
     public long getAdaptiveInterval(MessageType type, double currentLoad) {
         long interval;
 
-        if (learningEnabled) {
-            // 학습 활성화: 동적 간격 계산
+        if (learningMode == LearningMode.OFF) {
+            // 학습 비활성화: 기본 간격 사용
+            interval = BASE_INTERVAL_MS;
+        } else {
+            // REGRESSION 또는 ON: 동적 간격 계산
             double throttleRatio = backpropEngine.getThrottleRatio(type, currentLoad);
 
             // throttleRatio가 낮을수록 간격 증가 (전송 빈도 감소)
@@ -195,9 +224,6 @@ public class AdaptiveMessageThrottler {
 
             // 간격 범위 제한: 50ms ~ 1000ms
             interval = Math.max(50, Math.min(1000, interval));
-        } else {
-            // 학습 비활성화: 기본 간격 사용
-            interval = BASE_INTERVAL_MS;
         }
 
         adaptiveIntervals.put(type, interval);
@@ -215,13 +241,13 @@ public class AdaptiveMessageThrottler {
     public int getAllowedBatchSize(MessageType type, int requestedCount, double currentLoad) {
         int allowedCount;
 
-        if (learningEnabled) {
-            // 학습 활성화: 동적 배치 크기 계산
-            double throttleRatio = backpropEngine.getThrottleRatio(type, currentLoad);
-            allowedCount = (int) Math.ceil(requestedCount * throttleRatio);
-        } else {
+        if (learningMode == LearningMode.OFF) {
             // 학습 비활성화: 모든 요청 허용
             allowedCount = requestedCount;
+        } else {
+            // REGRESSION 또는 ON: 동적 배치 크기 계산
+            double throttleRatio = backpropEngine.getThrottleRatio(type, currentLoad);
+            allowedCount = (int) Math.ceil(requestedCount * throttleRatio);
         }
 
         // 최소 1개는 전송
@@ -259,14 +285,17 @@ public class AdaptiveMessageThrottler {
      * 주기적 분석 및 통계 출력
      */
     private void periodicAnalysis() {
-        // 학습 비활성화 모드에서는 통계 출력 생략
-        if (!learningEnabled) {
+        // OFF 모드에서는 통계 출력 생략
+        if (learningMode == LearningMode.OFF) {
             return;
         }
 
         long currentTime = System.currentTimeMillis();
 
         if (currentTime - lastAnalysisTime >= ANALYSIS_INTERVAL_MS) {
+            // REGRESSION 모드에서도 회귀 모델 업데이트를 위해 영향도 계산
+            // (recordLoad에서 윈도우 플러시 시 자동으로 회귀 계수 업데이트됨)
+
             if (LogConfig.LOG_THROTTLER_STATS) {
                 printStatistics();
             }
@@ -406,10 +435,19 @@ public class AdaptiveMessageThrottler {
     }
 
     /**
-     * 학습 활성화 여부 조회
+     * 학습 모드 조회
      */
+    public LearningMode getLearningMode() {
+        return learningMode;
+    }
+
+    /**
+     * 학습 활성화 여부 조회 (하위 호환성)
+     * @deprecated Use getLearningMode() instead
+     */
+    @Deprecated
     public boolean isLearningEnabled() {
-        return learningEnabled;
+        return learningMode == LearningMode.ON;
     }
 
     /**
@@ -427,7 +465,7 @@ public class AdaptiveMessageThrottler {
      * 평균 메시지 간격 계산
      */
     public double getAverageMessageInterval() {
-        if (!learningEnabled) {
+        if (learningMode == LearningMode.OFF) {
             // 학습 비활성화 시 기본 간격
             double sum = 0;
             for (Long interval : adaptiveIntervals.values()) {
@@ -440,7 +478,7 @@ public class AdaptiveMessageThrottler {
             return avg;
         }
 
-        // 학습 활성화 시 BackpropagationEngine에서 실제 간격 조회
+        // REGRESSION 또는 ON 시 BackpropagationEngine에서 실제 간격 조회
         double sum = 0;
         if (util.LogConfig.DEBUG_AVG_INTERVAL) {
             System.out.print("[DEBUG-AVG-INTERVAL] Learning ON intervals: ");

@@ -252,6 +252,33 @@ public class MessageImpactTracker {
     }
 
     /**
+     * 회귀 계수 alpha 조회 (REGRESSION 모드용)
+     * alpha = 메시지 개수당 부하 증가량
+     */
+    public double getRegressionAlpha(MessageType type) {
+        LoadPredictionModel model = predictionModels.get(type);
+        return model != null ? model.alpha : 0.001;  // 기본값
+    }
+
+    /**
+     * 회귀 계수 beta 조회 (REGRESSION 모드용)
+     * beta = 기본 부하 증가량 (절편)
+     */
+    public double getRegressionBeta(MessageType type) {
+        LoadPredictionModel model = predictionModels.get(type);
+        return model != null ? model.beta : 0.0;  // 기본값
+    }
+
+    /**
+     * 회귀 모델이 유효한지 확인 (충분한 데이터로 학습되었는지)
+     */
+    public boolean isRegressionModelValid(MessageType type) {
+        LoadPredictionModel model = predictionModels.get(type);
+        if (model == null) return false;
+        return model.confidence >= MIN_CONFIDENCE_THRESHOLD;
+    }
+
+    /**
      * 예측 모델 정리 (주기적으로 호출)
      */
     public void cleanupPredictionModels() {

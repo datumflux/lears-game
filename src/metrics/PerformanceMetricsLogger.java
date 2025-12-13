@@ -7,6 +7,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import server.GameWorld;
+import feedback.LearningMode;
 
 /**
  * 성능 메트릭을 수집하고 CSV 파일로 로그를 남기는 클래스
@@ -17,7 +18,7 @@ public class PerformanceMetricsLogger {
     private static volatile PerformanceMetricsLogger instance;
 
     private final String logDirectory;
-    private final boolean learningEnabled;
+    private final LearningMode learningMode;
     private final String sessionId;
 
     // CSV 작성기
@@ -75,9 +76,9 @@ public class PerformanceMetricsLogger {
     private final AtomicLong damageEvents = new AtomicLong(0);
     private final AtomicLong deathEvents = new AtomicLong(0);
 
-    public PerformanceMetricsLogger(String logDirectory, boolean learningEnabled) {
+    public PerformanceMetricsLogger(String logDirectory, LearningMode learningMode) {
         this.logDirectory = logDirectory;
-        this.learningEnabled = learningEnabled;
+        this.learningMode = learningMode;
         this.sessionId = generateSessionId();
         this.metricsHistory = new ConcurrentLinkedQueue<>();
         this.totalMessagesBlocked = new AtomicLong(0);
@@ -117,7 +118,7 @@ public class PerformanceMetricsLogger {
      */
     private String generateSessionId() {
         SimpleDateFormat sdf = new SimpleDateFormat("yyyyMMdd_HHmmss");
-        String mode = learningEnabled ? "learning_ON" : "learning_OFF";
+        String mode = "learning_" + learningMode.toString();
         return mode + "_" + sdf.format(new Date());
     }
 
@@ -234,7 +235,7 @@ public class PerformanceMetricsLogger {
         }
 
         snapshot.timestamp = System.currentTimeMillis();
-        snapshot.learningEnabled = this.learningEnabled;
+        snapshot.learningMode = this.learningMode;
 
         // 런타임 메트릭
         Runtime runtime = Runtime.getRuntime();
@@ -486,7 +487,7 @@ public class PerformanceMetricsLogger {
 
                 snapshot.timestamp,
                 elapsedSec,
-                snapshot.learningEnabled ? "true" : "false",
+                snapshot.learningMode.toString(),
 
                 snapshot.serverLoad,
                 snapshot.queueSize,
@@ -702,7 +703,7 @@ public class PerformanceMetricsLogger {
     public void printSummary() {
         System.out.println("\n========== Performance Summary ==========");
         System.out.println("Session: " + sessionId);
-        System.out.println("Learning Enabled: " + learningEnabled);
+        System.out.println("Learning Mode: " + learningMode);
         System.out.println("Duration: " + metricsHistory.size() + " seconds");
 
         if (!metricsHistory.isEmpty()) {
@@ -762,7 +763,7 @@ public class PerformanceMetricsLogger {
             writer.println("Performance Test Summary");
             writer.println("========================");
             writer.println("Session: " + sessionId);
-            writer.println("Learning Enabled: " + learningEnabled);
+            writer.println("Learning Mode: " + learningMode);
             writer.println("Duration: " + metricsHistory.size() + " seconds");
             writer.println();
 
@@ -851,7 +852,7 @@ public class PerformanceMetricsLogger {
     // 메트릭 스냅샷 클래스
     private static class MetricSnapshot {
         long timestamp;
-        boolean learningEnabled;
+        LearningMode learningMode;
 
         // 서버 부하
         double serverLoad;
@@ -919,7 +920,7 @@ public class PerformanceMetricsLogger {
         MetricSnapshot copy() {
             MetricSnapshot copy = new MetricSnapshot();
             copy.timestamp = this.timestamp;
-            copy.learningEnabled = this.learningEnabled;
+            copy.learningMode = this.learningMode;
             copy.serverLoad = this.serverLoad;
             copy.queueSize = this.queueSize;
             copy.activeThreads = this.activeThreads;

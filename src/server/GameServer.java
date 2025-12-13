@@ -7,12 +7,13 @@ import network.NetworkManager;
 import metrics.PerformanceMetricsLogger;
 import feedback.MessageImpactTracker.MessageType;
 import feedback.AdaptiveMessageThrottler;
+import feedback.LearningMode;
 import util.LogConfig;
 
 public class GameServer {
     private final int port;
     private final int threadPoolSize;
-    private final boolean learningEnabled;
+    private final LearningMode learningMode;
     private final NetworkManager networkManager;
     private final PerformanceMetricsLogger metricsLogger;
     private volatile boolean running;
@@ -23,26 +24,26 @@ public class GameServer {
     private long startTime = 0;
     
     public GameServer(int port, int threadPoolSize) {
-        this(port, threadPoolSize, true, "./logs"); // 기본값: 학습 활성화
+        this(port, threadPoolSize, LearningMode.ON, "./logs"); // 기본값: 학습 활성화
     }
 
-    public GameServer(int port, int threadPoolSize, boolean learningEnabled, String logDirectory) {
+    public GameServer(int port, int threadPoolSize, LearningMode learningMode, String logDirectory) {
         this.port = port;
         this.threadPoolSize = threadPoolSize;
-        this.learningEnabled = learningEnabled;
+        this.learningMode = learningMode;
         this.networkManager = new NetworkManager(port);
-        this.metricsLogger = new PerformanceMetricsLogger(logDirectory, learningEnabled);
+        this.metricsLogger = new PerformanceMetricsLogger(logDirectory, learningMode);
     }
     
     public void start() throws IOException {
         startTime = System.currentTimeMillis();
 
         // 게임 월드 초기화
-        GameWorld.initialize(threadPoolSize, learningEnabled);
+        GameWorld.initialize(threadPoolSize, learningMode);
 
         // BackpropagationEngine 연결 (학습 데이터 수집용)
         GameWorld world = GameWorld.getInstance();
-        if (learningEnabled && world.getMessageThrottler() != null) {
+        if (learningMode == LearningMode.ON && world.getMessageThrottler() != null) {
             metricsLogger.setBackpropEngine(
                 world.getMessageThrottler().getBackpropagationEngine()
             );
@@ -52,7 +53,7 @@ public class GameServer {
             System.out.println("=== LEARS Game Server ===");
             System.out.println("Port: " + port);
             System.out.println("Thread pool size: " + threadPoolSize);
-            System.out.println("Learning enabled: " + learningEnabled);
+            System.out.println("Learning mode: " + learningMode);
             System.out.println("========================");
         }
 
@@ -244,7 +245,7 @@ public class GameServer {
                         System.err.println("\nPlease start the load test client:");
                         System.err.println("  java test.EnhancedLoadTestClient \\");
                         System.err.println("    100 localhost " + port + " BURST \\");
-                        System.err.println("    ./logs/client_" + (learningEnabled ? "on" : "off") + ".csv \\");
+                        System.err.println("    ./logs/client_" + learningMode.toString().toLowerCase() + ".csv \\");
                         System.err.println("    300");
                         System.err.println("\nOr see EXPERIMENT_GUIDE.md for detailed instructions.");
                         System.err.println("=".repeat(60) + "\n");
@@ -281,7 +282,7 @@ public class GameServer {
     public static void main(String[] args) {
         int port = 8080;
         int threadPoolSize = 48;
-        boolean learningEnabled = true; // 기본값: 학습 활성화
+        LearningMode learningMode = LearningMode.ON; // 기본값: 학습 활성화
         String logDirectory = "./logs";
         int durationSeconds = 0; // 0 = 무한 실행
 
@@ -296,7 +297,7 @@ public class GameServer {
             port = Integer.parseInt(args[1]);
         }
         if (args.length >= 3) {
-            learningEnabled = Boolean.parseBoolean(args[2]);
+            learningMode = LearningMode.fromString(args[2]);
         }
         if (args.length >= 4) {
             logDirectory = args[3];
@@ -336,7 +337,7 @@ public class GameServer {
             System.out.println("\n========== Server Configuration ==========");
             System.out.println("Thread Pool Size: " + threadPoolSize);
             System.out.println("Port: " + port);
-            System.out.println("Learning Enabled: " + learningEnabled);
+            System.out.println("Learning Mode: " + learningMode);
             System.out.println("Log Directory: " + logDirectory);
             if (durationSeconds > 0) {
                 System.out.println("Duration: " + durationSeconds + " seconds");
@@ -345,7 +346,7 @@ public class GameServer {
             LogConfig.printConfig();
         }
 
-        GameServer server = new GameServer(port, threadPoolSize, learningEnabled, logDirectory);
+        GameServer server = new GameServer(port, threadPoolSize, learningMode, logDirectory);
 
         // 지정된 시간 후 자동 종료 스레드
         if (durationSeconds > 0) {

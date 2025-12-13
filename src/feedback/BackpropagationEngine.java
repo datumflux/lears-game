@@ -3,6 +3,7 @@ package feedback;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import feedback.MessageImpactTracker.MessageType;
 
 /**
@@ -48,12 +49,16 @@ public class BackpropagationEngine {
     // 타입별 실제 전송 간격 추적 (통계용)
     private final Map<MessageType, Long> actualTransmissionIntervals;
 
+    // REGRESSION 모드용: 메시지 시퀀스 번호 (결정론적 blocking)
+    private final Map<MessageType, AtomicLong> messageSequenceNumbers;
+
     public BackpropagationEngine() {
         this.learnedWeights = new ConcurrentHashMap<>();
         this.gradientAccumulator = new ConcurrentHashMap<>();
         this.previousGradients = new ConcurrentHashMap<>();
         this.lastTransmissionTime = new ConcurrentHashMap<>();
         this.actualTransmissionIntervals = new ConcurrentHashMap<>();
+        this.messageSequenceNumbers = new ConcurrentHashMap<>();
 
         // 초기 가중치 설정 (메시지 타입별 차별화)
         long now = System.currentTimeMillis();
@@ -63,6 +68,7 @@ public class BackpropagationEngine {
             previousGradients.put(type, 0.0);
             lastTransmissionTime.put(type, now);
             actualTransmissionIntervals.put(type, getBaseIntervalForType(type));
+            messageSequenceNumbers.put(type, new AtomicLong(0));
         }
     }
 
@@ -283,6 +289,181 @@ public class BackpropagationEngine {
     public boolean shouldTransmitPredictive(MessageType type, double currentLoad,
                                            int messageCount) {
         return shouldTransmitPredictiveWithQueue(type, currentLoad, messageCount, 0);
+    }
+
+    /**
+     * 회귀 기반 전송 여부 결정 (REGRESSION 모드)
+     *
+     * 선형 회귀 분석을 통한 부하 제어:
+     * - 회귀식: ΔLoad = α × messageCount + β
+     * - 목표: currentLoad + ΔLoad ≤ TARGET_LOAD 유지
+     * - 허용 전송량 = (TARGET_LOAD - currentLoad - β) / α
+     * - 결정론적 throttling (확률 없음)
+     *
+     * @param type 메시지 타입
+     * @param currentLoad 현재 부하 (0~1)
+     * @param messageCount 전송할 메시지 개수
+     * @param currentQueueSize 현재 큐 크기
+     * @return true: 전송 허용, false: 전송 차단
+     */
+    public boolean shouldTransmitRegression(MessageType type, double currentLoad,
+                                           int messageCount, int currentQueueSize) {
+        long currentTime = System.currentTimeMillis();
+        long lastSent = lastTransmissionTime.getOrDefault(type, 0L);
+        long timeSinceLastSent = currentTime - lastSent;
+
+        // 1. 중요 메시지 즉시 전송
+        if (type == MessageType.DAMAGE_DEALT || type == MessageType.PLAYER_DEATH) {
+            actualTransmissionIntervals.put(type, timeSinceLastSent);
+            lastTransmissionTime.put(type, currentTime);
+            messageSequenceNumbers.get(type).incrementAndGet();
+            return true;
+        }
+
+        // 2. 기본 간격 보장
+        long baseInterval = getBaseIntervalForType(type);
+        if (baseInterval > 0 && timeSinceLastSent >= baseInterval) {
+            if (currentLoad < 0.85) {
+                actualTransmissionIntervals.put(type, timeSinceLastSent);
+                lastTransmissionTime.put(type, currentTime);
+                messageSequenceNumbers.get(type).incrementAndGet();
+                return true;
+            }
+        }
+
+        // 3. 부하가 낮으면 모두 전송
+        if (currentLoad < TARGET_LOAD) {
+            actualTransmissionIntervals.put(type, timeSinceLastSent);
+            lastTransmissionTime.put(type, currentTime);
+            messageSequenceNumbers.get(type).incrementAndGet();
+            return true;
+        }
+
+        // 4. 회귀 분석으로 throttle 비율 계산
+        double throttleRatio = calculateRegressionThrottleRatio(type, currentLoad, currentQueueSize);
+
+        // 5. 결정론적 blocking (확률 제거)
+        // 예: throttleRatio=0.7이면 10개 중 7개만 전송
+        long seqNum = messageSequenceNumbers.get(type).incrementAndGet();
+        boolean shouldSend = (seqNum % 10) < (throttleRatio * 10);
+
+        if (shouldSend) {
+            actualTransmissionIntervals.put(type, timeSinceLastSent);
+            lastTransmissionTime.put(type, currentTime);
+        }
+
+        return shouldSend;
+    }
+
+    /**
+     * 회귀 분석 기반 throttle 비율 계산
+     *
+     * 핵심 로직:
+     * - 회귀식: ΔLoad = α × messageCount + β (데이터에서 학습)
+     * - 목표 조건: currentLoad + ΔLoad ≤ TARGET_LOAD
+     * - 허용 메시지 수: maxMessages = (TARGET_LOAD - currentLoad - β) / α
+     * - throttle 비율: maxMessages / expectedMessages
+     *
+     * @param type 메시지 타입
+     * @param currentLoad 현재 부하 (0~1)
+     * @param currentQueueSize 현재 큐 크기
+     * @return throttle 비율 (0.1 ~ 1.0)
+     */
+    private double calculateRegressionThrottleRatio(MessageType type, double currentLoad,
+                                                    int currentQueueSize) {
+        // 회귀 모델이 없으면 폴백
+        if (impactTracker == null || !impactTracker.isRegressionModelValid(type)) {
+            return calculateFallbackThrottleRatio(type, currentLoad, currentQueueSize);
+        }
+
+        // 학습된 회귀 계수 조회
+        double alpha = impactTracker.getRegressionAlpha(type);  // 메시지당 부하 증가량
+        double beta = impactTracker.getRegressionBeta(type);    // 기본 부하 증가량 (절편)
+
+        // 허용 가능한 부하 여유분
+        double loadHeadroom = TARGET_LOAD - currentLoad;
+
+        // α가 0이거나 음수면 폴백 (회귀 모델 이상)
+        if (alpha <= 0.0001) {
+            return calculateFallbackThrottleRatio(type, currentLoad, currentQueueSize);
+        }
+
+        // 회귀식 역산: 허용 가능한 메시지 수 계산
+        // currentLoad + (α × maxMessages + β) = TARGET_LOAD
+        // maxMessages = (TARGET_LOAD - currentLoad - β) / α
+        double maxAllowedMessages = (loadHeadroom - beta) / alpha;
+
+        // 예상 메시지 수 (100ms 윈도우 기준, 타입별 평균)
+        double expectedMessages = getExpectedMessagesPerWindow(type);
+
+        // throttle 비율 계산
+        double throttleRatio;
+        if (maxAllowedMessages <= 0) {
+            // 이미 과부하 → 최소 전송
+            throttleRatio = 0.1;
+        } else if (maxAllowedMessages >= expectedMessages) {
+            // 여유 있음 → 모두 전송
+            throttleRatio = 1.0;
+        } else {
+            // 비율 계산
+            throttleRatio = maxAllowedMessages / expectedMessages;
+        }
+
+        // 큐 크기 기반 추가 차단
+        if (currentQueueSize > 1000) {
+            double queuePenalty = Math.min((currentQueueSize - 1000) / 10000.0, 0.1);
+            throttleRatio -= queuePenalty;
+        }
+
+        // 범위 제한 (최소 10%는 전송)
+        return Math.max(0.1, Math.min(1.0, throttleRatio));
+    }
+
+    /**
+     * 폴백 throttle 비율 계산 (회귀 모델이 없을 때)
+     */
+    private double calculateFallbackThrottleRatio(MessageType type, double currentLoad,
+                                                  int currentQueueSize) {
+        double overload = currentLoad - TARGET_LOAD;
+        double fallbackWeight = getFallbackWeight(type);
+
+        double queuePenalty = 0.0;
+        if (currentQueueSize > 1000) {
+            queuePenalty = Math.min((currentQueueSize - 1000) / 10000.0, 0.1);
+        }
+
+        double throttleRatio = 1.0 - (fallbackWeight * overload * 3.0 + queuePenalty);
+        return Math.max(0.1, Math.min(1.0, throttleRatio));
+    }
+
+    /**
+     * 타입별 100ms 윈도우당 예상 메시지 수
+     */
+    private double getExpectedMessagesPerWindow(MessageType type) {
+        switch (type) {
+            case OWN_STATE:         return 10.0;  // 자주 발생
+            case NEARBY_PLAYERS:    return 20.0;  // 매우 자주 발생
+            case PROJECTILE_FIRED:  return 5.0;
+            case CONE_ATTACK:       return 3.0;
+            case DAMAGE_DEALT:      return 2.0;
+            case PLAYER_DEATH:      return 0.5;
+            default:                return 5.0;
+        }
+    }
+
+    /**
+     * 폴백 가중치 (회귀 모델이 없을 때 사용)
+     */
+    private double getFallbackWeight(MessageType type) {
+        switch (type) {
+            case PLAYER_DEATH:      return 0.1;
+            case DAMAGE_DEALT:      return 0.2;
+            case PROJECTILE_FIRED:  return 0.5;
+            case CONE_ATTACK:       return 0.6;
+            case OWN_STATE:         return 0.8;
+            case NEARBY_PLAYERS:    return 0.8;
+            default:                return 0.5;
+        }
     }
 
     /**
