@@ -1694,7 +1694,7 @@ def plot_performance_summary(datasets_off, datasets_on, output_dir):
     """Figure 6: 종합 성능 비교 (Bar chart) - 데이터에서 동적 계산"""
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 5))
 
-    # 데이터에서 메트릭 계산
+    # 데이터에서 메트릭 계산 (음수 CPU 값 포함 - 논문과 일치)
     def calc_stats(datasets):
         all_cpu = []
         all_thread = []
@@ -1702,8 +1702,7 @@ def plot_performance_summary(datasets_off, datasets_on, output_dir):
             for row in dataset:
                 cpu = safe_float(row.get('cpu_time_ms', 0))
                 thread = safe_float(row.get('thread_utilization', 0))
-                if cpu > 0:
-                    all_cpu.append(cpu)
+                all_cpu.append(cpu)  # 음수 포함
                 if thread >= 0:
                     all_thread.append(thread)
 
@@ -1753,17 +1752,16 @@ def plot_performance_summary(datasets_off, datasets_on, output_dir):
         ax1.text(val + 2, bar.get_y() + bar.get_height()/2,
                 f'{val:.1f}%', va='center', fontsize=10, fontweight='bold')
 
-    # CPU 스파이크 계산 (데이터에서 동적으로)
+    # CPU 스파이크 계산 (음수 CPU 값 포함 - 논문과 일치)
     def calc_spike_rate(datasets, threshold):
         total = 0
         spike_count = 0
         for dataset in datasets:
             for row in dataset:
                 cpu = safe_float(row.get('cpu_time_ms', 0))
-                if cpu > 0:
-                    total += 1
-                    if cpu >= threshold:
-                        spike_count += 1
+                total += 1  # 모든 샘플 포함
+                if cpu >= threshold:
+                    spike_count += 1
         return (spike_count / total * 100) if total > 0 else 0
 
     off_moderate = calc_spike_rate(datasets_off, 5000)
